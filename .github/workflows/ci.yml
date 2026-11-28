@@ -15,8 +15,8 @@ jobs:
     name: Nix flake check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: cachix/install-nix-action@v31
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
       - name: Check flake (builds the package and runs its checks)
         run: nix flake check -L
       - name: Check formatting of Nix files
