@@ -1,0 +1,73 @@
+# Push a tag like v0.2.0 (matching the version in CMakeLists.txt) to publish a release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    name: Tag matches version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare tag with CMakeLists.txt
+        run: |
+          version=$(sed -n 's/^project(IncusQt VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in CMakeLists.txt"
+            exit 1
+          fi
+
+  nix:
+    name: Nix flake check
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix flake check -L
+
+  appimage:
+    needs: verify
+    uses: ./.github/workflows/appimage.yml
+
+  release:
+    name: Publish
+    needs: [nix, appimage]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: appimage
+          path: dist
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum IncusQt-*.AppImage > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" ./* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "IncusQt ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --verify-tag
+
+      # The "release" branch always points at the newest release, so
+      # github:d-513/incusqt/release follows releases rather than master.
+      - name: Move the release branch
+        run: |
+          newest=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+          if [ "$newest" = "$GITHUB_REF_NAME" ]; then
+            git push --force origin "$GITHUB_SHA:refs/heads/release"
+          else
+            echo "$GITHUB_REF_NAME is not the newest release ($newest); leaving the release branch alone."
+          fi
