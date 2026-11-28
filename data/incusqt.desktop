@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=IncusQt
+Comment=Manage Incus containers and virtual machines
+Exec=incusqt
+Icon=incusqt
+Categories=System;Qt;
+Terminal=false
