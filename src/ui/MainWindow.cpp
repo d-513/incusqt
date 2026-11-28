@@ -45,15 +45,15 @@ const NavItem kNav[] = {
     {"server", "Server", "server", nullptr},
 };
 
-// The sidebar: filled with the desktop's window colour like the toolbar above it (and like
-// the side panels of native apps), with a rule against the page.
+// The sidebar: filled with the desktop's window colour, like the side panels of native apps,
+// with a rule against the page.
 class Sidebar : public QWidget {
 protected:
     void paintEvent(QPaintEvent *) override
     {
         const auto &k = Theme::c();
         QPainter p(this);
-        p.fillRect(rect(), k.chrome);
+        p.fillRect(rect(), k.sidebar);
         // A filled rect rather than a line, so fractional display scales give a crisp edge.
         p.fillRect(QRect(width() - 1, 0, 1, height()), k.chromeBorder); // the current nav row covers it
     }
@@ -241,7 +241,7 @@ void MainWindow::buildToolbar()
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     bar->addWidget(spacer);
 
-    QAction *search = bar->addAction(icon("search", "search"), tr("Search"));
+    QAction *search = bar->addAction(icon("system-search", "search"), tr("Search"));
     search->setToolTip(tr("Jump to a section or instance (Ctrl+K)"));
     connect(search, &QAction::triggered, this, &MainWindow::quickSwitch);
 

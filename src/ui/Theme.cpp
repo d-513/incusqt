@@ -7,6 +7,7 @@
 #include <QStandardPaths>
 #include <QFontDatabase>
 #include <QHash>
+#include <algorithm>
 #include <QPainter>
 #include <QPalette>
 #include <QStyle>
@@ -16,8 +17,9 @@
 
 namespace Theme {
 
-// Colours the desktop uses, so the app sits next to its own title bar instead of
-// fighting it. Only KDE publishes them in a file we can read without a platform plugin.
+// Colours the desktop uses, so the app sits next to its own title bar instead of fighting it.
+// KDE keeps them in kdeglobals, which we read directly (a Nix or AppImage build often cannot
+// load the KDE platform plugin); anywhere else the palette the platform hands Qt is used.
 struct SystemColors {
     QColor header, window, view, text, accent;
     QString widgetStyle;
@@ -34,39 +36,56 @@ static QColor kdeColor(const QString &value)
 static SystemColors readKdeColors()
 {
     SystemColors sys;
-    QFile file(QStandardPaths::locate(QStandardPaths::GenericConfigLocation, "kdeglobals"));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return sys;
-    QString group;
-    QColor window;
-    while (!file.atEnd()) {
-        const QString line = QString::fromUtf8(file.readLine()).trimmed();
-        if (line.startsWith('[')) {
-            group = line;
+    // System-wide defaults (/etc/xdg/kdeglobals) first, the user's file overriding them.
+    QStringList files = QStandardPaths::locateAll(QStandardPaths::GenericConfigLocation, "kdeglobals");
+    std::reverse(files.begin(), files.end());
+    for (const QString &path : std::as_const(files)) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
             continue;
-        }
-        const QString key = line.section('=', 0, 0), value = line.section('=', 1);
-        if (key == "BackgroundNormal") {
-            if (group == "[Colors:Header]")
-                sys.header = kdeColor(value);
-            else if (group == "[Colors:View]")
-                sys.view = kdeColor(value);
-            else if (group == "[Colors:Window]")
-                window = kdeColor(value);
-            else if (group == "[Colors:Selection]")
-                sys.accent = kdeColor(value);
-        } else if (key == "ForegroundNormal" && group == "[Colors:View]") {
-            sys.text = kdeColor(value);
-        } else if (key == "widgetStyle" && group == "[KDE]") {
-            sys.widgetStyle = value.trimmed();
-        } else if (key == "AccentColor" && group == "[General]") {
-            sys.accent = kdeColor(value);
+        QString group;
+        while (!file.atEnd()) {
+            const QString line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line.startsWith('[')) {
+                group = line;
+                continue;
+            }
+            const QString key = line.section('=', 0, 0), value = line.section('=', 1);
+            if (key == "BackgroundNormal") {
+                if (group == "[Colors:Header]")
+                    sys.header = kdeColor(value);
+                else if (group == "[Colors:View]")
+                    sys.view = kdeColor(value);
+                else if (group == "[Colors:Window]")
+                    sys.window = kdeColor(value);
+                else if (group == "[Colors:Selection]" && !sys.accent.isValid())
+                    sys.accent = kdeColor(value);
+            } else if (key == "ForegroundNormal" && group == "[Colors:View]") {
+                sys.text = kdeColor(value);
+            } else if (key == "widgetStyle" && group == "[KDE]") {
+                sys.widgetStyle = value.trimmed();
+            } else if (key == "AccentColor" && group == "[General]") {
+                sys.accent = kdeColor(value); // wins over the selection colour
+            }
         }
     }
     if (!sys.header.isValid())
-        sys.header = window; // older schemes have no header colours: the title bar uses the window colour
-    sys.window = window.isValid() ? window : sys.header;
+        sys.header = sys.window; // older schemes have no header colours: the title bar uses the window colour
     return sys;
+}
+
+// No colour scheme in kdeglobals (stock Breeze keeps its colours compiled in, other desktops
+// have none): take the surfaces from the platform's palette instead.
+static void fillFromPalette(SystemColors &sys, const QPalette &pal)
+{
+    if (!sys.window.isValid())
+        sys.window = pal.color(QPalette::Window);
+    if (!sys.header.isValid())
+        sys.header = sys.window;
+    if (!sys.view.isValid())
+        sys.view = pal.color(QPalette::Base);
+    if (!sys.text.isValid())
+        sys.text = pal.color(QPalette::Text);
 }
 
 static QColor mix(const QColor &a, const QColor &b, qreal t)
@@ -79,13 +98,16 @@ static bool isDarkColor(const QColor &c) { return c.lightnessF() < 0.5; }
 
 static Colors make(bool dark, const SystemColors &sys)
 {
-    // Neutral greys; the desktop's own surfaces replace them when they suit the chosen scheme.
+    // Neutral greys; the desktop's own surfaces replace them when they suit the chosen scheme
+    // (a forced INCUSQT_THEME can disagree with the desktop).
     QColor chrome = dark ? QColor("#303030") : QColor("#e9e9ea");
+    QColor side = chrome;
     QColor base = dark ? QColor("#212121") : QColor("#fbfbfb");
     QColor ink = dark ? QColor("#f2f2f2") : QColor("#1b1b1d");
     QColor accent = dark ? QColor("#3b82f6") : QColor("#2563eb");
-    if (sys.header.isValid() && isDarkColor(sys.header) == dark) {
-        chrome = sys.window; // native toolbars and side panels are filled with the window colour
+    if (sys.window.isValid() && isDarkColor(sys.window) == dark) {
+        side = sys.window; // side panels of native apps use the window colour
+        chrome = sys.header.isValid() && isDarkColor(sys.header) == dark ? sys.header : sys.window; // title bar + toolbar
         if (sys.view.isValid() && isDarkColor(sys.view) == dark)
             base = sys.view;
         if (sys.text.isValid() && isDarkColor(sys.text) != dark)
@@ -97,8 +119,8 @@ static Colors make(bool dark, const SystemColors &sys)
     Colors k;
     k.dark = dark;
     k.chrome = chrome;
-    k.chromeBorder = dark ? mix(chrome, Qt::black, 0.32) : mix(chrome, Qt::black, 0.11);
-    k.sidebar = chrome;
+    k.sidebar = side;
+    k.chromeBorder = dark ? mix(side, Qt::black, 0.32) : mix(side, Qt::black, 0.11);
     k.window = base;
     k.text = mix(ink, base, dark ? 0.08 : 0.0);
     k.panel = mix(base, ink, dark ? 0.03 : 0.0);
@@ -589,12 +611,22 @@ void apply(QApplication &app)
     app.setFont(f);
     const QByteArray forced = qgetenv("INCUSQT_THEME");
     auto refresh = [&app, forced] {
-        const SystemColors sys = readKdeColors();
-        bool dark = QGuiApplication::styleHints()->colorScheme() != Qt::ColorScheme::Light;
-        if (sys.header.isValid())
-            dark = isDarkColor(sys.header); // the colour scheme the title bar is actually drawn with
+        SystemColors sys = readKdeColors();
+        const bool kde = sys.window.isValid();
+        bool dark;
         if (forced == "light" || forced == "dark")
             dark = forced == "dark";
+        else if (kde) // judged by the content background: some schemes pair a dark header with light content
+            dark = isDarkColor(sys.view.isValid() ? sys.view : sys.window);
+        else if (QGuiApplication::styleHints()->colorScheme() != Qt::ColorScheme::Unknown)
+            dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+        else
+            dark = isDarkColor(g_systemPalette.color(QPalette::Window));
+        if (!kde) {
+            fillFromPalette(sys, g_systemPalette);
+            if (!sys.accent.isValid())
+                sys.accent = g_systemPalette.color(QPalette::Accent);
+        }
         applyScheme(app, dark, sys);
     };
     refresh();
