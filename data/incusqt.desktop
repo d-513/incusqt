@@ -1,8 +1,10 @@
 [Desktop Entry]
 Type=Application
 Name=IncusQt
+GenericName=Container and VM Manager
 Comment=Manage Incus containers and virtual machines
 Exec=incusqt
 Icon=incusqt
-Categories=System;Qt;
+Categories=System;Emulator;Qt;
+Keywords=incus;lxd;lxc;container;virtual machine;vm;
 Terminal=false

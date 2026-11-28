@@ -1,6 +1,7 @@
 #include "AdminBridge.h"
 
 #include <QCoreApplication>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QRandomGenerator>
@@ -40,12 +41,28 @@ QString AdminBridge::helperPath()
 {
     const QString name = QStringLiteral("incusqt-admin-helper");
     const QString dir = QCoreApplication::applicationDirPath();
+    QString found;
     for (const QString &candidate : {dir + '/' + name, dir + "/../libexec/" + name,
                                      QStringLiteral(INCUSQT_LIBEXEC "/") + name}) {
-        if (QFileInfo(candidate).isExecutable())
-            return QFileInfo(candidate).canonicalFilePath();
+        if (QFileInfo(candidate).isExecutable()) {
+            found = QFileInfo(candidate).canonicalFilePath();
+            break;
+        }
     }
-    return {};
+    // Inside an AppImage the helper lives on the image's FUSE mount, which root cannot
+    // read, so pkexec could not start it. Run a copy from the user's runtime directory.
+    if (!found.isEmpty() && qEnvironmentVariableIsSet("APPIMAGE")) {
+        const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        if (runtime.isEmpty())
+            return {};
+        const QString copy = runtime + '/' + name;
+        QFile::remove(copy);
+        if (!QFile::copy(found, copy))
+            return {};
+        QFile::setPermissions(copy, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        return copy;
+    }
+    return found;
 }
 
 void AdminBridge::cleanupListener()

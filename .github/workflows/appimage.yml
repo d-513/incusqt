@@ -1,0 +1,45 @@
+# Reusable: builds the AppImage and uploads it as the "appimage" artifact.
+name: AppImage
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+jobs:
+  appimage:
+    # Oldest supported Ubuntu, so the AppImage runs on distributions with an older glibc.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config curl unzip file libtool-bin \
+            libyaml-cpp-dev libspice-client-glib-2.0-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+            libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libwayland-client0 libwayland-cursor0 libwayland-egl1 libfontconfig1 libfreetype6
+
+      # Ubuntu 22.04 ships Qt 6.2; the app needs 6.5 or newer.
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          cache: true
+
+      - name: Build AppImage
+        run: packaging/appimage/build-appimage.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage
+          path: |
+            build-appimage/IncusQt-*.AppImage
+            build-appimage/IncusQt-*.AppImage.zsync
+          if-no-files-found: error

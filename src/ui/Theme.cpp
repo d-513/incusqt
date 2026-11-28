@@ -597,7 +597,10 @@ void apply(QApplication &app)
         fontDir = QStringLiteral(INCUSQT_FONT_DIR);
     // The static collection is used rather than the variable font: Qt style sheets
     // only select weights reliably from static faces.
-    if (!fontDir.isEmpty() && QFileInfo(fontDir + "/Inter.ttc").exists())
+    // Relocatable installs (the AppImage) ship it next to the binary instead.
+    if (fontDir.isEmpty() || !QFileInfo::exists(fontDir + "/Inter.ttc"))
+        fontDir = QCoreApplication::applicationDirPath() + "/../share/incusqt/fonts";
+    if (QFileInfo::exists(fontDir + "/Inter.ttc"))
         QFontDatabase::addApplicationFont(fontDir + "/Inter.ttc");
     QFont f = app.font();
     for (const QString &family : {QStringLiteral("Inter"), QStringLiteral("Inter Variable")}) {
